@@ -1,0 +1,66 @@
+# ── Environment ───────────────────────────────────────────────────────────────
+.env
+.env.*
+!.env.example          # keep the template, never the real one
+
+# ── Python ────────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# ── Virtual environments ──────────────────────────────────────────────────────
+venv/
+.venv/
+env/
+.env/
+ENV/
+venv.bak/
+
+# ── YOLO model weights ────────────────────────────────────────────────────────
+# Large binary files — download separately via ultralytics
+*.pt
+*.onnx
+*.engine
+*.torchscript
+
+# ── Generated media (clips, snapshots) ───────────────────────────────────────
+storage/events/clips/
+storage/events/snapshots/
+storage/events/*.db
+storage/events/*.db-shm
+storage/events/*.db-wal
+
+# Keep the storage directory structure in git
+!storage/events/.gitkeep
+!storage/events/clips/.gitkeep
+!storage/events/snapshots/.gitkeep
+
+# ── Logs ─────────────────────────────────────────────────────────────────────
+logs/
+*.log
+
+# Keep the logs directory
+!logs/.gitkeep
+
+# ── IDE / OS ──────────────────────────────────────────────────────────────────
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ── Testing / coverage ────────────────────────────────────────────────────────
+.pytest_cache/
+.coverage
+htmlcov/storage/events/clips/*.mp4 
+storage/events/snapshots/*.jpg 
+storage/events.db 

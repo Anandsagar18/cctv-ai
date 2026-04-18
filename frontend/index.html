@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CCTV AI — Intrusion Monitor</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg: #0d0f12; --surface: #151820; --surface2: #1c2030;
+      --border: rgba(255,255,255,0.07); --border-b: rgba(255,255,255,0.15);
+      --text: #e8eaf0; --muted: #6b7280;
+      --accent: #3b82f6; --accent-g: rgba(59,130,246,0.15);
+      --danger: #ef4444; --danger-g: rgba(239,68,68,0.12);
+      --success: #22c55e; --warn: #f59e0b;
+      --font: 'SF Mono','Fira Code','Cascadia Code',monospace;
+    }
+    body { background:var(--bg); color:var(--text); font-family:var(--font);
+           font-size:13px; min-height:100vh; line-height:1.5; overflow-x:hidden; }
+
+    /* ── Header ── */
+    header { display:flex; align-items:center; justify-content:space-between;
+             padding:12px 20px; border-bottom:1px solid var(--border);
+             background:var(--surface); position:sticky; top:0; z-index:10; }
+    .logo { display:flex; align-items:center; gap:10px; }
+    .logo-dot { width:8px; height:8px; border-radius:50%; background:var(--danger);
+                box-shadow:0 0 8px var(--danger); animation:pulse 2s ease-in-out infinite; }
+    .logo-dot.connected { background:var(--success); box-shadow:0 0 8px var(--success); }
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+    .logo-text { font-size:14px; font-weight:600; letter-spacing:.05em; }
+    .logo-sub  { font-size:11px; color:var(--muted); margin-left:4px; }
+    .header-right { display:flex; align-items:center; gap:12px; }
+    .stat-chip { background:var(--surface2); border:1px solid var(--border);
+                 border-radius:6px; padding:4px 10px; font-size:11px; color:var(--muted); }
+    .stat-chip span { color:var(--text); font-weight:600; }
+
+    /* ── Main layout ── */
+    .layout { display:grid; grid-template-columns:1fr 360px;
+              height:calc(100vh - 49px); gap:0; }
+
+    /* ── Left column ── */
+    .left-col { display:flex; flex-direction:column;
+                border-right:1px solid var(--border); overflow:hidden; }
+
+    /* ── Live stream panel ── */
+    .stream-panel { flex-shrink:0; background:#000; position:relative; }
+    .stream-label { position:absolute; top:8px; left:10px; z-index:2;
+                    font-size:10px; text-transform:uppercase; letter-spacing:.1em;
+                    color:var(--text); background:rgba(0,0,0,.65);
+                    padding:3px 8px; border-radius:4px; border:1px solid var(--border-b); }
+    .stream-status { position:absolute; top:8px; right:10px; z-index:2;
+                     font-size:10px; display:flex; align-items:center; gap:5px;
+                     background:rgba(0,0,0,.65); padding:3px 8px; border-radius:4px;
+                     border:1px solid var(--border-b); }
+    .stream-dot { width:6px; height:6px; border-radius:50%; background:var(--muted); }
+    .stream-dot.live { background:var(--success); box-shadow:0 0 5px var(--success); animation:pulse 2s infinite; }
+
+    /* The actual stream img */
+    #stream-img {
+      width:100%; display:block; max-height:320px; object-fit:contain;
+      background:#000;
+    }
+    .stream-offline {
+      width:100%; height:220px; display:flex; flex-direction:column;
+      align-items:center; justify-content:center; gap:8px;
+      color:var(--muted); font-size:12px;
+    }
+    .stream-offline .off-icon { font-size:28px; opacity:.3; }
+
+    /* ── Feed panel ── */
+    .feed-panel { flex:1; overflow-y:auto; padding:14px 16px; }
+    .panel-title { font-size:10px; text-transform:uppercase; letter-spacing:.1em;
+                   color:var(--muted); margin-bottom:12px; display:flex; align-items:center; gap:8px; }
+    .panel-title::after { content:''; flex:1; height:1px; background:var(--border); }
+
+    /* ── Event card ── */
+    .event-card { background:var(--surface); border:1px solid var(--border);
+                  border-radius:8px; margin-bottom:10px; overflow:hidden;
+                  animation:slideIn .3s ease; }
+    @keyframes slideIn { from{opacity:0;transform:translateY(-6px)} to{opacity:1;transform:translateY(0)} }
+    .event-card:hover { border-color:var(--border-b); }
+    .event-card.new-alert { border-color:var(--danger);
+      box-shadow:0 0 0 1px var(--danger-g),inset 0 0 20px var(--danger-g); }
+
+    .event-header { display:flex; align-items:center; justify-content:space-between;
+                    padding:8px 12px; background:var(--surface2);
+                    border-bottom:1px solid var(--border); }
+    .event-badge { display:inline-flex; align-items:center; gap:5px;
+                   font-size:10px; font-weight:700; text-transform:uppercase;
+                   letter-spacing:.08em; color:var(--danger); }
+    .event-badge::before { content:''; width:6px; height:6px; border-radius:50%; background:var(--danger); }
+    .event-time { font-size:11px; color:var(--muted); }
+    .event-id   { font-size:10px; color:var(--muted); }
+
+    .event-body { display:flex; gap:10px; padding:10px 12px; align-items:flex-start; }
+
+    /* ── Snapshot thumbnail ── */
+    .snap-box { width:96px; height:70px; flex-shrink:0; position:relative;
+                border-radius:4px; overflow:hidden; border:1px solid var(--border);
+                background:var(--surface2); cursor:pointer; }
+    .snap-box img { width:100%; height:100%; object-fit:cover; display:block; }
+    .snap-box .snap-err { display:none; position:absolute; inset:0;
+                          align-items:center; justify-content:center;
+                          font-size:10px; color:var(--muted); flex-direction:column; gap:4px; }
+    .snap-box img.errored { display:none; }
+    .snap-box img.errored + .snap-err { display:flex; }
+    .snap-box:hover { border-color:var(--accent); }
+
+    .event-meta { flex:1; display:flex; flex-direction:column; gap:5px; }
+    .meta-row { display:flex; align-items:baseline; gap:8px; }
+    .meta-key { font-size:10px; color:var(--muted); min-width:60px;
+                text-transform:uppercase; letter-spacing:.06em; }
+    .meta-val { font-size:12px; color:var(--text); }
+    .meta-val.zone { color:var(--warn); font-weight:600; }
+    .conf-high { color:var(--danger); }
+    .conf-mid  { color:var(--warn); }
+    .conf-low  { color:var(--success); }
+
+    .event-actions { display:flex; gap:6px; padding:6px 12px;
+                     border-top:1px solid var(--border); flex-wrap:wrap; }
+    .action-btn { padding:4px 10px; font-size:11px; font-family:var(--font);
+                  border:1px solid var(--border-b); border-radius:4px;
+                  background:transparent; color:var(--muted); cursor:pointer;
+                  transition:all .15s; }
+    .action-btn:hover { background:var(--surface2); color:var(--text); border-color:var(--accent); }
+    .action-btn.primary { color:var(--accent); border-color:var(--accent); }
+
+    .empty-state { text-align:center; padding:40px 20px; color:var(--muted); }
+    .empty-state .icon { font-size:28px; margin-bottom:10px; opacity:.35; }
+    .empty-state p { font-size:12px; line-height:1.6; }
+
+    /* ── Right sidebar ── */
+    .sidebar { padding:14px 16px; overflow-y:auto; display:flex;
+               flex-direction:column; gap:14px; }
+
+    .status-card { background:var(--surface); border:1px solid var(--border);
+                   border-radius:8px; padding:12px; }
+    .status-row { display:flex; justify-content:space-between; align-items:center;
+                  padding:5px 0; border-bottom:1px solid var(--border); font-size:12px; }
+    .status-row:last-child { border-bottom:none; }
+    .status-label { color:var(--muted); }
+    .status-val { color:var(--text); font-weight:600; }
+    .sdot { display:inline-block; width:6px; height:6px; border-radius:50%; margin-right:5px; }
+    .sdot.live { background:var(--success); box-shadow:0 0 5px var(--success); }
+    .sdot.dead { background:var(--muted); }
+
+    .zone-list { display:flex; flex-direction:column; gap:5px; }
+    .zone-item { display:flex; align-items:center; justify-content:space-between;
+                 padding:7px 10px; background:var(--surface2); border-radius:6px;
+                 border:1px solid var(--border); font-size:11px; }
+    .zone-name { color:var(--text); }
+    .zone-count { background:var(--accent-g); color:var(--accent);
+                  border:1px solid rgba(59,130,246,.2); border-radius:10px;
+                  padding:1px 8px; font-size:10px; font-weight:700; }
+    .zone-count.has-events { background:var(--danger-g); color:var(--danger);
+                             border-color:rgba(239,68,68,.2); }
+
+    .log-panel { background:var(--surface); border:1px solid var(--border);
+                 border-radius:8px; overflow:hidden; }
+    .log-hdr { padding:7px 12px; font-size:10px; color:var(--muted);
+               text-transform:uppercase; letter-spacing:.1em;
+               border-bottom:1px solid var(--border); background:var(--surface2); }
+    .log-body { height:160px; overflow-y:auto; padding:6px 8px;
+                font-size:11px; font-family:var(--font); }
+    .log-line { padding:2px 4px; border-radius:2px; }
+    .log-line.info  { color:var(--muted); }
+    .log-line.event { color:var(--warn); }
+    .log-line.error { color:var(--danger); }
+    .log-line.ws    { color:var(--accent); }
+
+    /* ── Lightbox ── */
+    #lightbox { display:none; position:fixed; inset:0; background:rgba(0,0,0,.88);
+                z-index:100; align-items:center; justify-content:center; flex-direction:column; gap:12px; }
+    #lightbox.open { display:flex; }
+    #lightbox img, #lightbox video { max-width:92vw; max-height:82vh;
+                                      border-radius:8px; border:1px solid var(--border-b); }
+    #lb-close { position:absolute; top:18px; right:22px; font-size:22px;
+                cursor:pointer; color:var(--muted); }
+    #lb-close:hover { color:var(--text); }
+
+    ::-webkit-scrollbar { width:4px; height:4px; }
+    ::-webkit-scrollbar-track { background:transparent; }
+    ::-webkit-scrollbar-thumb { background:var(--surface2); border-radius:2px; }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="logo">
+    <div class="logo-dot" id="ws-dot"></div>
+    <span class="logo-text">CCTV-AI</span>
+    <span class="logo-sub">intrusion monitor</span>
+  </div>
+  <div class="header-right">
+    <div class="stat-chip">events <span id="hdr-total">0</span></div>
+    <div class="stat-chip" id="hdr-status" style="color:var(--danger)">● disconnected</div>
+  </div>
+</header>
+
+<div class="layout">
+
+  <!-- ── Left: stream + feed ── -->
+  <div class="left-col">
+
+    <!-- Live stream -->
+    <div class="stream-panel">
+      <span class="stream-label">live feed</span>
+      <span class="stream-status">
+        <span class="stream-dot" id="stream-dot"></span>
+        <span id="stream-status-text">connecting…</span>
+      </span>
+      <div id="stream-wrap">
+        <div class="stream-offline" id="stream-offline">
+          <span class="off-icon">◉</span>
+          <span>Waiting for pipeline…</span>
+        </div>
+        <img id="stream-img" src="" alt="Live feed" style="display:none"
+             onload="onStreamLoad()" onerror="onStreamError()">
+      </div>
+    </div>
+
+    <!-- Alert feed -->
+    <div class="feed-panel">
+      <div class="panel-title">live alert feed</div>
+      <div id="feed">
+        <div class="empty-state">
+          <div class="icon">◉</div>
+          <p>No intrusion events yet.<br>Walk into a restricted zone to trigger an alert.</p>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- ── Right sidebar ── -->
+  <div class="sidebar">
+
+    <div class="panel-title">system status</div>
+
+    <div class="status-card">
+      <div class="status-row">
+        <span class="status-label">WebSocket</span>
+        <span class="status-val" id="ws-status"><span class="sdot dead" id="ws-sdot"></span>Connecting…</span>
+      </div>
+      <div class="status-row">
+        <span class="status-label">Backend</span>
+        <span class="status-val" id="backend-status">—</span>
+      </div>
+      <div class="status-row">
+        <span class="status-label">Live stream</span>
+        <span class="status-val" id="stream-sidebar">—</span>
+      </div>
+      <div class="status-row">
+        <span class="status-label">Total events</span>
+        <span class="status-val" id="total-events">0</span>
+      </div>
+      <div class="status-row">
+        <span class="status-label">Last event</span>
+        <span class="status-val" id="last-event-time">—</span>
+      </div>
+    </div>
+
+    <div class="panel-title">zone activity</div>
+    <div class="zone-list" id="zone-list">
+      <div style="font-size:11px;color:var(--muted);text-align:center;padding:10px;">No zones triggered yet</div>
+    </div>
+
+    <div class="panel-title">connection log</div>
+    <div class="log-panel">
+      <div class="log-hdr">system log</div>
+      <div class="log-body" id="log-body"></div>
+    </div>
+
+  </div>
+</div>
+
+<!-- Lightbox -->
+<div id="lightbox">
+  <span id="lb-close" onclick="closeLb()">✕</span>
+  <div id="lb-content"></div>
+</div>
+
+<script>
+const API = window.location.origin;
+const WS_URL = `ws://${window.location.host}/ws/alerts`;
+
+let totalEvents = 0;
+const zoneCounts = {};
+let ws = null;
+let streamRetryTimer = null;
+let streamOk = false;
+
+// ── Stream ──────────────────────────────────────────────────────────────────
+const streamImg = document.getElementById('stream-img');
+const streamOffline = document.getElementById('stream-offline');
+const streamDot = document.getElementById('stream-dot');
+
+function startStream() {
+  // Cache-busting suffix forces the browser to re-request on each retry
+  streamImg.src = API + '/stream/feed?t=' + Date.now();
+  streamImg.style.display = 'block';
+  streamOffline.style.display = 'none';
+}
+
+function onStreamLoad() {
+  streamOk = true;
+  streamDot.className = 'stream-dot live';
+  document.getElementById('stream-status-text').textContent = 'live';
+  document.getElementById('stream-sidebar').innerHTML =
+    '<span class="sdot live"></span>streaming';
+  if (streamRetryTimer) { clearTimeout(streamRetryTimer); streamRetryTimer = null; }
+}
+
+function onStreamError() {
+  streamOk = false;
+  streamImg.style.display = 'none';
+  streamOffline.style.display = 'flex';
+  streamDot.className = 'stream-dot';
+  document.getElementById('stream-status-text').textContent = 'offline';
+  document.getElementById('stream-sidebar').innerHTML =
+    '<span class="sdot dead"></span>offline';
+  addLog('Stream offline — retrying in 4s', 'error');
+  streamRetryTimer = setTimeout(startStream, 4000);
+}
+
+// Start stream immediately; fallback to polling if MJPEG fails
+startStream();
+// Detect if stream img never fires 'load' (pipeline not yet running)
+setTimeout(() => {
+  if (!streamOk) onStreamError();
+}, 5000);
+
+// ── WebSocket ───────────────────────────────────────────────────────────────
+function connectWS() {
+  addLog('Connecting to ' + WS_URL, 'ws');
+  ws = new WebSocket(WS_URL);
+  ws.onopen  = () => { setConnected(true); pollHealth(); loadHistory(); };
+  ws.onclose = () => { setConnected(false); addLog('WS disconnected — retrying 3s', 'error'); setTimeout(connectWS, 3000); };
+  ws.onerror = () => addLog('WS error', 'error');
+  ws.onmessage = (e) => {
+    const msg = JSON.parse(e.data);
+    if (msg.type === 'intrusion_event') handleEvent(msg.payload);
+  };
+}
+
+// ── Health ──────────────────────────────────────────────────────────────────
+async function pollHealth() {
+  try {
+    const d = await (await fetch(API + '/health')).json();
+    document.getElementById('backend-status').innerHTML = '<span class="sdot live"></span>online';
+  } catch {
+    document.getElementById('backend-status').innerHTML = '<span class="sdot dead"></span>unreachable';
+  }
+  setTimeout(pollHealth, 5000);
+}
+
+// ── History ─────────────────────────────────────────────────────────────────
+async function loadHistory() {
+  try {
+    const evs = await (await fetch(API + '/events?limit=20')).json();
+    if (!evs.length) return;
+    evs.reverse().forEach(ev => renderEvent(ev, false));
+    totalEvents = evs.length;
+    syncCounters();
+    addLog(`Loaded ${evs.length} historical events`, 'info');
+  } catch(e) { addLog('History load failed: ' + e.message, 'error'); }
+}
+
+// ── Event handling ───────────────────────────────────────────────────────────
+function handleEvent(p) {
+  totalEvents++;
+  zoneCounts[p.zone_name] = (zoneCounts[p.zone_name] || 0) + 1;
+  renderEvent(p, true);
+  syncCounters();
+  updateZoneList();
+  document.getElementById('last-event-time').textContent = fmtTime(p.timestamp);
+  addLog(`INTRUSION: ${p.zone_name} (${(p.confidence*100).toFixed(0)}% conf)`, 'event');
+}
+
+function renderEvent(p, isNew) {
+  const feed = document.getElementById('feed');
+  const empty = feed.querySelector('.empty-state');
+  if (empty) empty.remove();
+
+  const conf = p.confidence;
+  const confCls = conf >= 0.8 ? 'conf-high' : conf >= 0.6 ? 'conf-mid' : 'conf-low';
+
+  // Build media URLs using event_id — matches the updated media route
+  const eventId = p.event_id;
+  const snapUrl = API + '/media/snapshots/' + eventId;
+  const clipUrl = API + '/media/clips/' + eventId;
+
+  const card = document.createElement('div');
+  card.className = 'event-card' + (isNew ? ' new-alert' : '');
+  card.innerHTML = `
+    <div class="event-header">
+      <span class="event-badge">intrusion</span>
+      <span class="event-time">${fmtTime(p.timestamp)}</span>
+      <span class="event-id">#${esc(eventId)}</span>
+    </div>
+    <div class="event-body">
+      <div class="snap-box" onclick="openSnap('${snapUrl}')">
+        <img id="snap-${esc(eventId)}" src="${snapUrl}"
+             alt="snapshot"
+             onload="this.classList.remove('errored')"
+             onerror="this.classList.add('errored')">
+        <div class="snap-err">
+          <span style="font-size:18px;opacity:.4">⬚</span>
+          <span>no image</span>
+        </div>
+      </div>
+      <div class="event-meta">
+        <div class="meta-row">
+          <span class="meta-key">Zone</span>
+          <span class="meta-val zone">${esc(p.zone_name)}</span>
+        </div>
+        <div class="meta-row">
+          <span class="meta-key">Confidence</span>
+          <span class="meta-val ${confCls}">${(conf*100).toFixed(1)}%</span>
+        </div>
+        <div class="meta-row">
+          <span class="meta-key">Foot pos</span>
+          <span class="meta-val">(${p.foot_x}, ${p.foot_y})</span>
+        </div>
+      </div>
+    </div>
+    <div class="event-actions">
+      <button class="action-btn primary" onclick="openSnap('${snapUrl}')">⬚ Snapshot</button>
+      <button class="action-btn" onclick="openClip('${clipUrl}')">▶ Play clip</button>
+      <button class="action-btn" onclick="openPlayer('${esc(eventId)}')">⤢ Details</button>
+    </div>
+  `;
+
+  if (isNew && feed.firstChild) {
+    feed.insertBefore(card, feed.firstChild);
+    setTimeout(() => card.classList.remove('new-alert'), 3000);
+  } else {
+    feed.appendChild(card);
+  }
+
+  const cards = feed.querySelectorAll('.event-card');
+  if (cards.length > 100) cards[cards.length - 1].remove();
+}
+
+// ── UI helpers ───────────────────────────────────────────────────────────────
+function setConnected(yes) {
+  document.getElementById('ws-dot').className = 'logo-dot' + (yes ? ' connected' : '');
+  document.getElementById('ws-sdot').className = 'sdot ' + (yes ? 'live' : 'dead');
+  document.getElementById('ws-status').innerHTML =
+    `<span class="sdot ${yes?'live':'dead'}"></span>${yes?'Connected':'Disconnected'}`;
+  const h = document.getElementById('hdr-status');
+  h.textContent = yes ? '● connected' : '● disconnected';
+  h.style.color = yes ? 'var(--success)' : 'var(--danger)';
+  if (yes) addLog('WebSocket connected', 'ws');
+}
+
+function syncCounters() {
+  document.getElementById('total-events').textContent = totalEvents;
+  document.getElementById('hdr-total').textContent = totalEvents;
+}
+
+function updateZoneList() {
+  document.getElementById('zone-list').innerHTML =
+    Object.entries(zoneCounts).map(([name, count]) => `
+      <div class="zone-item">
+        <span class="zone-name">${esc(name)}</span>
+        <span class="zone-count has-events">${count}</span>
+      </div>`).join('');
+}
+
+function addLog(msg, type = 'info') {
+  const body = document.getElementById('log-body');
+  const line = document.createElement('div');
+  line.className = 'log-line ' + type;
+  const t = new Date().toLocaleTimeString('en-GB', { hour12:false });
+  line.textContent = `[${t}] ${msg}`;
+  body.appendChild(line);
+  body.scrollTop = body.scrollHeight;
+  while (body.children.length > 200) body.removeChild(body.firstChild);
+}
+
+function fmtTime(ts) {
+  return new Date(ts * 1000).toLocaleTimeString('en-GB', {
+    hour12:false, hour:'2-digit', minute:'2-digit', second:'2-digit'
+  });
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c =>
+    ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])
+  );
+}
+
+// ── Lightbox ─────────────────────────────────────────────────────────────────
+function openSnap(url) {
+  document.getElementById('lb-content').innerHTML = `<img src="${url}" alt="Snapshot">`;
+  document.getElementById('lightbox').classList.add('open');
+}
+function openClip(url) {
+  document.getElementById('lb-content').innerHTML =
+    `<video src="${url}" controls autoplay style="max-width:92vw;max-height:82vh"></video>`;
+  document.getElementById('lightbox').classList.add('open');
+}
+function openPlayer(eventId) {
+  window.open('/player?id=' + encodeURIComponent(eventId), '_blank');
+}
+function closeLb() {
+  document.getElementById('lightbox').classList.remove('open');
+  document.getElementById('lb-content').innerHTML = '';
+}
+document.getElementById('lightbox').addEventListener('click', e => {
+  if (e.target === document.getElementById('lightbox')) closeLb();
+});
+
+// ── Boot ──────────────────────────────────────────────────────────────────────
+connectWS();
+</script>
+</body>
+</html>

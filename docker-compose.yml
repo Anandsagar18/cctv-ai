@@ -1,0 +1,69 @@
+# docker-compose.yml
+# Two services: pipeline (CV) + api (FastAPI).
+# They share a volume for events (clips + snapshots + DB).
+#
+# Usage:
+#   docker compose up --build          # CPU mode
+#   docker compose --profile gpu up    # GPU mode (requires nvidia-container-toolkit)
+
+version: "3.9"
+
+volumes:
+  events_data:   # shared: pipeline writes, API reads and serves
+
+services:
+
+  # ── FastAPI backend ──────────────────────────────────────────────────────────
+  api:
+    build: .
+    container_name: cctv-api
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    volumes:
+      - events_data:/app/storage/events
+      - ./config:/app/config:ro       # zones.json hot-reload
+      - ./logs:/app/logs
+    environment:
+      - OUTPUT_DIR=/app/storage/events
+      - DATABASE_URL=sqlite:////app/storage/events/events.db
+      - API_HOST=0.0.0.0
+      - API_PORT=8000
+      - LOG_LEVEL=INFO
+    env_file:
+      - .env
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  # ── CV Pipeline ───────────────────────────────────────────────────────────────
+  pipeline:
+    build: .
+    container_name: cctv-pipeline
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    command: ["python", "main.py"]
+    volumes:
+      - events_data:/app/storage/events
+      - ./config:/app/config:ro
+      - ./logs:/app/logs
+    environment:
+      - OUTPUT_DIR=/app/storage/events
+      - BACKEND_URL=http://api:8000   # internal DNS — no localhost
+      - LOG_LEVEL=INFO
+    env_file:
+      - .env
+    # ── GPU passthrough (uncomment for DigitalOcean GPU droplet) ──────────────
+    # profiles: [gpu]
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]

@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CCTV AI — Event Player</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg: #0d0f12; --surface: #151820; --surface2: #1c2030;
+      --border: rgba(255,255,255,0.07); --text: #e8eaf0; --muted: #6b7280;
+      --accent: #3b82f6; --danger: #ef4444; --warn: #f59e0b; --success: #22c55e;
+      --font: 'SF Mono', 'Fira Code', monospace;
+    }
+    body { background: var(--bg); color: var(--text); font-family: var(--font);
+           font-size: 13px; min-height: 100vh; }
+    header { display: flex; align-items: center; gap: 12px; padding: 14px 24px;
+             border-bottom: 1px solid var(--border); background: var(--surface); }
+    .back-btn { color: var(--accent); text-decoration: none; font-size: 13px;
+                padding: 4px 10px; border: 1px solid var(--accent);
+                border-radius: 4px; transition: background 0.15s; }
+    .back-btn:hover { background: rgba(59,130,246,0.1); }
+    .page-title { font-size: 14px; font-weight: 600; }
+    .event-id-hdr { font-size: 11px; color: var(--muted); }
+
+    .container { max-width: 900px; margin: 32px auto; padding: 0 24px; }
+
+    /* Video player */
+    .player-wrap {
+      background: #000; border-radius: 8px; overflow: hidden;
+      border: 1px solid var(--border); margin-bottom: 20px; position: relative;
+    }
+    video { width: 100%; display: block; max-height: 500px; }
+    .player-placeholder {
+      width: 100%; height: 300px; display: flex; align-items: center;
+      justify-content: center; color: var(--muted); font-size: 12px;
+    }
+
+    /* Snapshot */
+    .snapshot-wrap { margin-bottom: 20px; }
+    .snapshot-wrap img { width: 100%; border-radius: 8px; border: 1px solid var(--border); }
+
+    /* Metadata card */
+    .meta-card { background: var(--surface); border: 1px solid var(--border);
+                 border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+    .meta-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.1em;
+                  color: var(--muted); margin-bottom: 12px; }
+    .meta-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .meta-row { display: flex; flex-direction: column; gap: 2px; }
+    .meta-key { font-size: 10px; color: var(--muted); text-transform: uppercase;
+                letter-spacing: 0.06em; }
+    .meta-val { font-size: 13px; color: var(--text); }
+    .meta-val.zone { color: var(--warn); }
+    .meta-val.high { color: var(--danger); }
+    .meta-val.mid  { color: var(--warn); }
+    .meta-val.low  { color: var(--success); }
+
+    .loading { text-align: center; padding: 60px; color: var(--muted); font-size: 12px; }
+    .error-msg { background: rgba(239,68,68,0.1); border: 1px solid rgba(239,68,68,0.3);
+                 border-radius: 8px; padding: 16px; color: var(--danger);
+                 text-align: center; font-size: 12px; }
+  </style>
+</head>
+<body>
+<header>
+  <a href="/" class="back-btn">← Back</a>
+  <div>
+    <div class="page-title">Event player</div>
+    <div class="event-id-hdr" id="hdr-id">Loading…</div>
+  </div>
+</header>
+
+<div class="container">
+  <div id="content"><div class="loading">Loading event…</div></div>
+</div>
+
+<script>
+  const API = window.location.origin;
+  const params = new URLSearchParams(window.location.search);
+  const eventId = params.get("id");
+
+  async function load() {
+    const el = document.getElementById("content");
+
+    if (!eventId) {
+      el.innerHTML = '<div class="error-msg">No event ID provided. Use ?id=EVENT_ID in the URL.</div>';
+      return;
+    }
+
+    document.getElementById("hdr-id").textContent = "#" + eventId;
+
+    try {
+      const r = await fetch(API + "/events/" + eventId);
+      if (!r.ok) throw new Error("Event not found");
+      const ev = await r.json();
+
+      const conf = ev.confidence;
+      const confClass = conf >= 0.8 ? "high" : conf >= 0.6 ? "mid" : "low";
+      const ts = new Date(ev.timestamp * 1000).toLocaleString("en-GB", { hour12: false });
+      const clipFilename = ev.clip_path.split(/[\\/]/).pop();
+      const snapFilename = ev.snapshot_path.split(/[\\/]/).pop();
+      const clipUrl = API + "/media/clips/" + clipFilename;
+      const snapUrl = API + "/media/snapshots/" + snapFilename;
+
+      el.innerHTML = `
+        <div class="player-wrap">
+          <video id="clip-video" controls autoplay>
+            <source src="${clipUrl}" type="video/mp4">
+            <div class="player-placeholder">Video not available</div>
+          </video>
+        </div>
+
+        <div class="snapshot-wrap">
+          <img src="${snapUrl}" alt="Snapshot" onerror="this.style.display='none'">
+        </div>
+
+        <div class="meta-card">
+          <div class="meta-title">Event details</div>
+          <div class="meta-grid">
+            <div class="meta-row">
+              <span class="meta-key">Event ID</span>
+              <span class="meta-val">${esc(ev.event_id)}</span>
+            </div>
+            <div class="meta-row">
+              <span class="meta-key">Timestamp</span>
+              <span class="meta-val">${ts}</span>
+            </div>
+            <div class="meta-row">
+              <span class="meta-key">Zone</span>
+              <span class="meta-val zone">${esc(ev.zone_name)}</span>
+            </div>
+            <div class="meta-row">
+              <span class="meta-key">Zone ID</span>
+              <span class="meta-val" style="color:var(--muted)">${esc(ev.zone_id)}</span>
+            </div>
+            <div class="meta-row">
+              <span class="meta-key">Confidence</span>
+              <span class="meta-val ${confClass}">${(conf * 100).toFixed(1)}%</span>
+            </div>
+            <div class="meta-row">
+              <span class="meta-key">Foot position</span>
+              <span class="meta-val">(${ev.foot_x}, ${ev.foot_y})</span>
+            </div>
+          </div>
+        </div>
+      `;
+    } catch(e) {
+      el.innerHTML = `<div class="error-msg">Could not load event "${eventId}": ${e.message}</div>`;
+    }
+  }
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, c =>
+      ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c])
+    );
+  }
+
+  load();
+</script>
+</body>
+</html>
